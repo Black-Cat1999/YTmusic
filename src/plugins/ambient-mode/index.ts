@@ -36,7 +36,8 @@ export default createPlugin({
 
     unregister: null as (() => void) | null,
     update: null as (() => void) | null,
-    interval: null as NodeJS.Timeout | null,
+    observer: null as MutationObserver | null,
+    lifecycleCleanup: null as (() => void) | null,
     lastMediaType: null as 'video' | 'image' | null,
     lastVideoSource: null as string | null,
     lastImageSource: null as string | null,
@@ -128,7 +129,7 @@ export default createPlugin({
             if (lastImageData) {
               const frameOffset =
                 (1 / this.buffer) * (1000 / this.interpolationTime);
-              context.globalAlpha = 1 - (frameOffset * 2); // because of alpha value must be < 1
+              context.globalAlpha = 1 - frameOffset * 2; // because of alpha value must be < 1
               context.putImageData(lastImageData, 0, 0);
               context.globalAlpha = frameOffset;
             }
@@ -163,36 +164,64 @@ export default createPlugin({
         };
         this.update();
 
+        const isAmbientSuspended = () =>
+          document.hidden ||
+          document.documentElement.dataset.pearCinemaOpen === 'true';
+
         /* hooking */
         let canvasInterval: NodeJS.Timeout | null = null;
-        canvasInterval = setInterval(
-          onSync,
-          Math.max(1, Math.ceil(1000 / this.buffer)),
-        );
-
-        const onPause = () => {
-          if (canvasInterval) clearInterval(canvasInterval);
-          canvasInterval = null;
-        };
-        const onPlay = () => {
-          if (canvasInterval) clearInterval(canvasInterval);
+        const startCanvasLoop = () => {
+          if (canvasInterval || video.paused || isAmbientSuspended()) return;
           canvasInterval = setInterval(
             onSync,
             Math.max(1, Math.ceil(1000 / this.buffer)),
           );
         };
+        const stopCanvasLoop = () => {
+          if (canvasInterval) {
+            clearInterval(canvasInterval);
+            canvasInterval = null;
+          }
+          if (typeof lastEffectWorkId === 'number') {
+            cancelAnimationFrame(lastEffectWorkId);
+            lastEffectWorkId = null;
+          }
+        };
+
+        startCanvasLoop();
+
+        const onPause = () => stopCanvasLoop();
+        const onPlay = () => startCanvasLoop();
+        const onVisibilityOrCinema = () => {
+          if (isAmbientSuspended()) {
+            stopCanvasLoop();
+          } else {
+            startCanvasLoop();
+          }
+        };
+
         songVideo.addEventListener('pause', onPause);
         songVideo.addEventListener('play', onPlay);
+        document.addEventListener('visibilitychange', onVisibilityOrCinema);
+        document.addEventListener('pear-cinema:state', onVisibilityOrCinema);
 
         /* injecting */
         videoWrapper.prepend(blurCanvas);
 
         /* cleanup */
         return () => {
-          if (canvasInterval) clearInterval(canvasInterval);
+          stopCanvasLoop();
 
           songVideo.removeEventListener('pause', onPause);
           songVideo.removeEventListener('play', onPlay);
+          document.removeEventListener(
+            'visibilitychange',
+            onVisibilityOrCinema,
+          );
+          document.removeEventListener(
+            'pear-cinema:state',
+            onVisibilityOrCinema,
+          );
 
           if (blurCanvas.isConnected) blurCanvas.remove();
         };
@@ -214,8 +243,10 @@ export default createPlugin({
       const ytmusicAppLayout = document.querySelector<HTMLElement>('#layout');
 
       const injectBlurElement = (force?: boolean): boolean | void => {
+        const isCinemaOpen =
+          document.documentElement.dataset.pearCinemaOpen === 'true';
         const isPageOpen = ytmusicAppLayout?.hasAttribute('player-page-open');
-        if (isPageOpen) {
+        if (isPageOpen && !isCinemaOpen && !document.hidden) {
           const isVideo = isVideoMode();
           if (!force) {
             if (
@@ -238,7 +269,8 @@ export default createPlugin({
         }
       };
 
-      /* needed for switching between different views (e.g. miniplayer) */
+      /* event- and observer-driven updates (no 1s background polling) */
+      this.observer?.disconnect();
       const observer = new MutationObserver((mutationsList) => {
         for (const mutation of mutationsList) {
           if (mutation.type === 'attributes') {
@@ -247,13 +279,36 @@ export default createPlugin({
           }
         }
       });
+      this.observer = observer;
 
       if (playerPage) {
         observer.observe(playerPage, { attributes: true });
-
-        /* fallback ticker for when the observer isn't triggered */
-        this.interval = setInterval(injectBlurElement, 1000);
       }
+      if (ytmusicAppLayout) {
+        observer.observe(ytmusicAppLayout, {
+          attributes: true,
+          attributeFilter: ['player-page-open'],
+        });
+      }
+      if (songVideo) {
+        observer.observe(songVideo, {
+          attributes: true,
+          attributeFilter: ['style', 'hidden'],
+        });
+      }
+
+      const onRefreshEvent = () => injectBlurElement(true);
+      document.addEventListener('videodatachange', onRefreshEvent);
+      document.addEventListener('pear-cinema:state', onRefreshEvent);
+      document.addEventListener('visibilitychange', onRefreshEvent);
+
+      this.lifecycleCleanup = () => {
+        document.removeEventListener('videodatachange', onRefreshEvent);
+        document.removeEventListener('pear-cinema:state', onRefreshEvent);
+        document.removeEventListener('visibilitychange', onRefreshEvent);
+      };
+
+      injectBlurElement(true);
     },
     onConfigChange(newConfig) {
       this.interpolationTime = newConfig.interpolationTime;
@@ -269,7 +324,11 @@ export default createPlugin({
     stop() {
       this.update = null;
       this.unregister?.();
-      if (this.interval) clearInterval(this.interval);
+      this.unregister = null;
+      this.observer?.disconnect();
+      this.observer = null;
+      this.lifecycleCleanup?.();
+      this.lifecycleCleanup = null;
     },
   },
 });

@@ -406,6 +406,45 @@
         "no-captions": "No captions available for this song"
       }
     },
+    "cinema-mode": {
+      "description": "Immersive fullscreen constellation-lyrics visualization synced to playback",
+      "menu": {
+        "aurora-height": {
+          "label": "Aurora height",
+          "submenu": {
+            "percent": "{{percent}}%"
+          }
+        },
+        "hotkey": {
+          "label": "Shortcut",
+          "prompt": {
+            "keybind-label": "Cinema Mode Toggle",
+            "label": "Press a shortcut key combination to toggle Cinema Mode",
+            "title": "Cinema Mode Shortcut"
+          }
+        },
+        "lyrics-motion": {
+          "label": "Lyrics motion",
+          "submenu": {
+            "dynamic": "Dynamic (Music-reactive)",
+            "static": "Static (Calm)"
+          }
+        },
+        "toggle": "Open / Exit Cinema Mode",
+        "use-fullscreen": "Use native fullscreen",
+        "visual-style": {
+          "label": "Visual style",
+          "submenu": {
+            "aurora": "Aurora",
+            "classic": "Normal (Constellation & Blur)"
+          }
+        }
+      },
+      "name": "Cinema Mode",
+      "templates": {
+        "button": "Cinema Mode"
+      }
+    },
     "clock": {
       "description": "Add a clock to the navigation bar",
       "name": "Clock",

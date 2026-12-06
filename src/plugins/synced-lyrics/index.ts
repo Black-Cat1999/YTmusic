@@ -20,7 +20,7 @@ export default createPlugin<
   restartNeeded: true,
   addedVersion: '3.5.X',
   config: {
-    enabled: false,
+    enabled: true,
     preciseTiming: true,
     showLyricsEvenIfInexact: true,
     showTimeCodes: false,

@@ -25,6 +25,7 @@ export type LineLyrics = {
 
   text: string;
   status: LineLyricsStatus;
+  words?: { timeInMs: number; word: string }[];
 };
 
 export type LineEffect = 'fancy' | 'scale' | 'offset' | 'focus';

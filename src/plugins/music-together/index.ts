@@ -78,7 +78,8 @@ export default createPlugin<
     putProfile: (id: string, profile?: Profile) => void;
     showSpinner: () => void;
     hideSpinner: () => void;
-    initMyProfile: () => void;
+    initMyProfile: () => Promise<void>;
+    profileInitialized?: boolean;
   }
 >({
   name: () => t('plugins.music-together.name'),
@@ -160,6 +161,9 @@ export default createPlugin<
 
     /* connection */
     async onHost() {
+      if (!this.profileInitialized) {
+        await this.initMyProfile();
+      }
       this.connection = new Connection();
       const wait = await this.connection.waitForReady().catch(() => null);
       if (!wait) return false;
@@ -389,10 +393,28 @@ export default createPlugin<
       setTimeout(() => {
         this.ignoreChange = false;
       }, 16); // wait 1 frame
+
+      if (typeof this.stateInterval === 'number') {
+        clearInterval(this.stateInterval);
+      }
+      this.stateInterval = window.setInterval(() => {
+        if (this.connection?.mode !== 'host') return;
+        const index = this.queue?.selectedIndex ?? 0;
+
+        this.connection.broadcast('SYNC_PROGRESS', {
+          progress: this.playerApi?.getCurrentTime(),
+          state: this.playerApi?.getPlayerState(),
+          index,
+        });
+      }, 1000);
+
       return true;
     },
 
     async onJoin() {
+      if (!this.profileInitialized) {
+        await this.initMyProfile();
+      }
       this.connection = new Connection();
       const wait = await this.connection.waitForReady().catch(() => null);
       if (!wait) return false;
@@ -657,6 +679,10 @@ export default createPlugin<
     },
 
     onStop() {
+      if (typeof this.stateInterval === 'number') {
+        clearInterval(this.stateInterval);
+        this.stateInterval = undefined;
+      }
       if (this.connection?.mode !== 'disconnected') {
         this.connection?.disconnect();
       }
@@ -701,6 +727,8 @@ export default createPlugin<
     },
 
     async initMyProfile() {
+      if (this.profileInitialized) return;
+      this.profileInitialized = true;
       const accountButton = await waitForElement<HTMLElement>(
         '#right-content > ytmusic-settings-button *:where(tp-yt-paper-icon-button,yt-icon-button,.ytmusic-settings-button)',
         {
@@ -709,35 +737,38 @@ export default createPlugin<
       );
 
       accountButton?.click();
-      setTimeout(async () => {
-        const renderer = await waitForElement<HTMLElement & { data: unknown }>(
-          'ytd-active-account-header-renderer',
-          {
+      await new Promise<void>((resolve) => {
+        setTimeout(async () => {
+          const renderer = await waitForElement<
+            HTMLElement & { data: unknown }
+          >('ytd-active-account-header-renderer', {
             maxRetry: 10000,
-          },
-        );
-        if (!accountButton || !renderer) {
-          console.warn('Music Together: Cannot find account');
-          this.me = getDefaultProfile(this.connection?.id ?? '');
-          return;
-        }
+          });
+          if (!accountButton || !renderer) {
+            console.warn('Music Together: Cannot find account');
+            this.me = getDefaultProfile(this.connection?.id ?? '');
+            resolve();
+            return;
+          }
 
-        const accountData = renderer.data as RawAccountData;
-        this.me = {
-          handleId:
-            accountData.channelHandle.runs[0].text ??
-            accountData.accountName.runs[0].text,
-          name: accountData.accountName.runs[0].text,
-          thumbnail: accountData.accountPhoto.thumbnails[0].url,
-        };
+          const accountData = renderer.data as RawAccountData;
+          this.me = {
+            handleId:
+              accountData.channelHandle.runs[0].text ??
+              accountData.accountName.runs[0].text,
+            name: accountData.accountName.runs[0].text,
+            thumbnail: accountData.accountPhoto.thumbnails[0].url,
+          };
 
-        if (this.me.thumbnail) {
-          this.popups.host.setProfile(this.me.thumbnail);
-          this.popups.guest.setProfile(this.me.thumbnail);
-          this.popups.setting.setProfile(this.me.thumbnail);
-        }
-        accountButton?.click(); // close menu
-      }, 0);
+          if (this.me.thumbnail) {
+            this.popups.host.setProfile(this.me.thumbnail);
+            this.popups.guest.setProfile(this.me.thumbnail);
+            this.popups.setting.setProfile(this.me.thumbnail);
+          }
+          accountButton?.click(); // close menu
+          resolve();
+        }, 0);
+      });
     },
     /* hooks */
 
@@ -771,17 +802,6 @@ export default createPlugin<
         icon,
         spinner,
       };
-
-      this.stateInterval = window.setInterval(() => {
-        if (this.connection?.mode !== 'host') return;
-        const index = this.queue?.selectedIndex ?? 0;
-
-        this.connection.broadcast('SYNC_PROGRESS', {
-          progress: this.playerApi?.getCurrentTime(),
-          state: this.playerApi?.getPlayerState(),
-          index,
-        });
-      }, 1000);
 
       /* UI */
       const hostPopup = createHostPopup({
@@ -921,6 +941,9 @@ export default createPlugin<
         setting: settingPopup,
       };
       setting.addEventListener('click', () => {
+        if (!this.profileInitialized) {
+          this.initMyProfile().catch(() => {});
+        }
         let popup = settingPopup;
         if (this.connection?.mode === 'host') popup = hostPopup;
         if (this.connection?.mode === 'guest') popup = guestPopup;
@@ -928,15 +951,12 @@ export default createPlugin<
         if (popup.isShowing()) popup.dismiss();
         else popup.showAtAnchor(setting);
       });
-
-      /* account data getter */
-      this.initMyProfile();
     },
     onPlayerApiReady(playerApi) {
       this.queue = new Queue({
         owner: {
           id: this.connection?.id ?? '',
-          ...this.me!,
+          ...(this.me ?? getDefaultProfile(this.connection?.id ?? '')),
         },
         getProfile: (id) => this.profiles[id],
       });

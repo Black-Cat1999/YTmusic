@@ -1,10 +1,16 @@
 import { blockers } from '@/plugins/do-not-track/types';
-import { DefaultPresetList, type Preset } from '@/plugins/downloader/types';
 
 import { defaultConfig as defaults } from './defaults';
 
 import type { TrackerBlockerConfig } from '@/plugins/do-not-track';
 import type { SyncedLyricsPluginConfig } from '@/plugins/synced-lyrics/types';
+
+interface LegacyDownloaderPreset {
+  extension: string | null;
+  ffmpegArgs: string[];
+}
+
+const LEGACY_MP3_256_FFMPEG_ARGS = ['-b:a', '256k'];
 
 // HACK: electron-store is ESM, but rolldown has a bug that prevents it from being imported properly in CommonJS context, so we have to use require here
 /* oxlint-disable typescript/no-require-imports */
@@ -30,7 +36,9 @@ const migrations = {
     }
   },
   '>=3.12.0'(store: IStore) {
-    const blockerConfig = store.get('plugins.adblocker') as TrackerBlockerConfig;
+    const blockerConfig = store.get(
+      'plugins.adblocker',
+    ) as TrackerBlockerConfig;
     if (blockerConfig) {
       if (!Object.values(blockers).includes(blockerConfig.blocker)) {
         blockerConfig.blocker = blockers.InPlayer;
@@ -158,15 +166,15 @@ const migrations = {
           extension: 'mp3',
           ffmpegArgs:
             (store.get('plugins.downloader.ffmpegArgs') as string[]) ??
-            DefaultPresetList['mp3 (256kbps)'].ffmpegArgs,
-        } satisfies Preset);
+            LEGACY_MP3_256_FFMPEG_ARGS,
+        } satisfies LegacyDownloaderPreset);
       } else {
         store.set('plugins.downloader.selectedPreset', 'Source');
         store.set('plugins.downloader.customPresetSetting', {
           extension: null,
           ffmpegArgs:
             (store.get('plugins.downloader.ffmpegArgs') as string[]) ?? [],
-        } satisfies Preset);
+        } satisfies LegacyDownloaderPreset);
       }
       store.delete('plugins.downloader.preset');
       store.delete('plugins.downloader.ffmpegArgs');

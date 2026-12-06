@@ -17,3 +17,8 @@ declare module 'virtual:i18n' {
 
   export const languageResources: () => Promise<LanguageResources>;
 }
+
+declare module '*.jpg?inline' {
+  const src: string;
+  export default src;
+}
